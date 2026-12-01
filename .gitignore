@@ -1,0 +1,36 @@
+# Dépendances
+node_modules/
+
+# Build
+dist/
+dev-dist/
+*.tsbuildinfo
+
+# Environnement / secrets
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+
+# Éditeurs / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# Tests / cache
+coverage/
+.vite/
+
+# Supabase local
+supabase/.temp/
+supabase/.branches/
+
+# Claude Code (réglages locaux)
+.claude/settings.local.json
