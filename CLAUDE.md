@@ -67,10 +67,33 @@ Application complète de suivi d'entraînement spécialisée en **calisthénie**
 - Minimaliste, lisible, saisie rapide à une main sur mobile (grandes zones tactiles).
 
 ## 5. Architecture
-_À documenter au fur et à mesure (structure des dossiers, modules, conventions)._ Aucun code applicatif pour l'instant.
+```
+index.html, vite.config.ts (React + Tailwind v4 via @tailwindcss/vite + VitePWA autoUpdate), tsconfig.json
+public/icon.svg                 icône PWA (SVG ; TODO PNG 192/512 + maskable pour iOS/Android)
+src/main.tsx                    appelle initDatabase() puis monte <App/>
+src/App.tsx                     état d'onglet (useState, pas de router) + layout nav
+src/index.css                   Tailwind + thème (@theme : bg, card, line, accent, ink, muted, nervous, muscular, tendon)
+src/db/types.ts                 types du domaine (source de vérité des modèles)
+src/db/database.ts              classe Dexie `db`, initDatabase() (seed idempotent), re-exporte les types
+src/db/seedExercises.ts         35 exercices d'usine + buildSeedExercises(), slug()
+src/hooks/useLiveQuery.ts       hook réactif maison basé sur Dexie liveQuery (pas de dexie-react-hooks)
+src/components/Navigation.tsx   barre basse (mobile) / latérale (md+), 4 onglets : workout, history, sra, exercises
+src/components/ExerciseLibrary.tsx  onglet Exercices : recherche, filtres catégorie + mesure, liste
+src/components/ExerciseModal.tsx    création / édition (sliders 0.1–1.0), reset, suppression (custom)
+src/components/ImpactBars.tsx, exerciseUtils.ts   barres d'impact, libellés, SYSTEMS (couleurs par axe)
+```
+Onglets Séance / Historique / SRA : `Placeholder` pour l'instant.
+Tailwind : utiliser les tokens du thème (`bg-card`, `text-muted`, `border-line`, `text-accent-soft`, …) plutôt que des hex.
 
 ## 6. Modèles de données
-_À documenter (schéma Dexie, tables Supabase, stratégie de sync : ids UUID côté client, `updatedAt`, `deletedAt` soft-delete, file d'attente de sync)._
+BDD Dexie `cali-tracker` (version 1). Ids = chaînes (UUID via `crypto.randomUUID()` ; exercices d'usine : `ex-<slug du nom>`). `syncStatus: 'pending' | 'synced'`.
+- `exercises` (`id, name, category, metricType, isCustom, syncStatus`) : `impactWeights {nervous, muscular, tendinous}` (0.1–1.0, valeurs actives, éditables pour TOUS les exercices) ; `defaultImpactWeights` (valeurs d'usine, absent si custom → sert au bouton « Réinitialiser ») ; `updatedAt`.
+  Catégories : Push | Pull | Straight-Arm Push | Straight-Arm Pull | Core | Legs. metricType : reps | seconds | both.
+- `workouts` (`id, date, syncStatus`) : date (ms), name, durationSeconds, notes, `postWorkoutFeedback?` {nervousFeeling, muscularSoreness, tendonSensitivity}.
+- `workoutSets` (`id, workoutId, exerciseId, [workoutId+setOrder], completedAt, syncStatus`) : setOrder, reps|null, durationSeconds|null, addedWeightKg, rpe|null (1–10), isWarmup, completedAt.
+- `sraCalibration` (`id`) : une ligne `id='default'` : nervousTauHours 60, muscularTauHours 48, tendonTauHours 96, lastUpdated.
+Seed : `initDatabase()` insère les 35 exercices si la table est vide et la calibration par défaut si absente. Les bras tendus (Planche, Front Lever, Iron Cross, Maltese) ont nervous/tendinous ≥ 0.85.
+À prévoir pour la sync : `updatedAt` n'existe encore que sur `exercises` (à ajouter aux autres tables avec un `version(2)` Dexie) + soft-delete.
 
 ## 7. Conventions de code
 - TypeScript strict, pas de `any`.
@@ -79,7 +102,8 @@ _À documenter (schéma Dexie, tables Supabase, stratégie de sync : ids UUID c�
 - Commits : Conventional Commits.
 
 ## 8. Points d'attention / décisions ouvertes
-- Choix de la lib de graphiques et de l'état global (Zustand ?) à trancher au Prompt 1.
+- Recharts retenu pour les graphiques. État global : aucun pour l'instant (useState + Dexie liveQuery) ; trancher si besoin pour la séance en cours.
+- Environnement dev : disque C: quasi plein et mémoire faible → `tsc`/`vite build` peuvent planter ponctuellement en OOM ; relancer. Scripts : `npm run build` utilise `tsc --noEmit`.
 - Modèle SRA exact (constantes par axe, calibrage par ressenti) à spécifier avant implémentation.
 
 ---
@@ -90,3 +114,12 @@ _À documenter (schéma Dexie, tables Supabase, stratégie de sync : ids UUID c�
 - Création de `CLAUDE.md` (vision, règles de travail, stack cible, conventions) et `.gitignore`.
 - Dépôt Git déjà initialisé, remote `origin` = `https://github.com/Morfrid/cali_app.git`.
 - Aucun code applicatif. **Prochaine étape** : Prompt 1 (structure de l'application).
+
+### 2026-12-01 — Prompt 1 : socle PWA + schéma Dexie + onglet Exercices
+- Projet Vite + React 19 + TS strict + Tailwind v4 + vite-plugin-pwa (manifest, service worker) ; deps : dexie, lucide-react, recharts, clsx.
+- Créés : `package.json`, `vite.config.ts`, `tsconfig.json`, `index.html`, `public/icon.svg`, tout `src/` (voir §5).
+- Schéma Dexie v1 (4 tables) + seed de 35 exercices avec poids d'impact réalistes (§6).
+- Onglet « Exercices » : recherche, filtres catégorie/mesure (« both » apparaît dans les deux filtres de mesure), création d'exercice perso, édition des 3 curseurs sur tous les exercices, badge « Calibré »/« Perso », réinitialisation par défaut. Nom/catégorie/mesure verrouillés pour les exercices d'usine.
+- Navigation 4 onglets (bas sur mobile, latérale sur desktop).
+- Vérifié : `tsc --noEmit` OK, `vite build` OK (sw.js + manifest générés). Non testé visuellement dans un navigateur.
+- Points d'attention : icônes PNG PWA à ajouter ; `updatedAt` sur les autres tables avant la sync ; npm cache vidé pour libérer de l'espace disque.
