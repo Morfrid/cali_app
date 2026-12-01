@@ -135,17 +135,42 @@ Règles :
 - Score de difficulté (« meilleure série estimée ») = capacité équivalente RPE 10 : reps + (10−RPE) ; isométrie : secondes × (1 + 0,1 × (10−RPE)) ; × (1 + lest/70) ; RPE absent = 10.
 - Modifier la date d'une séance décale aussi `completedAt` de ses séries (cohérence du moteur SRA). Modifier/supprimer une séance n'est PAS recalibré dans les τ (calibration uniquement à l'enregistrement initial).
 - Sauvegarde : `{ app:'cali-tracker', version:1, exportedAt, tables:{exercises, workouts, workoutSets, sraCalibration} }`. L'import valide tout avant d'écrire et s'exécute dans une transaction (échec = rien de modifié). Le brouillon de séance en cours (localStorage) n'est pas exporté.
-- Suppressions : définitives et locales (pas de tombstone) — à traiter avant la sync Supabase.
+- Suppressions : via `deleteRows`/`deleteWorkout` (tombstones propagées au cloud).
+
+**Synchronisation Supabase (Prompt 5)** :
+```
+supabase/schema.sql          SQL idempotent : 4 tables (exercises, workouts, workout_sets, sra_calibration) + RLS + triggers
+.env.example                 VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY (à copier en .env.local ; jamais la clé service_role)
+src/lib/supabase.ts          client (null si variables absentes → app 100 % locale) ; isSupabaseConfigured
+src/db/writes.ts             stamp() (pending + updatedAt), deleteRows(), deleteWorkout() → TOUTE écriture locale passe par là
+src/db/syncManager.ts        moteur de sync, store d'état (getSyncSnapshot/subscribeSync), auth helpers, __test (injection de faux client)
+src/hooks/useSync.ts, components/SyncIndicator.tsx (pastille en-tête), AccountSection.tsx (connexion, dans Paramètres)
+scripts/generate-icons.mjs   génère public/icons/*.png (192, 512, maskable 512, apple-touch 180) sans dépendance
+```
+Règles de sync :
+- **Écritures** : toute création/modification = `stamp(row)` (`syncStatus:'pending'`, `updatedAt` = maintenant ; pour `sraCalibration` le champ est `lastUpdated`). Toute suppression = `deleteRows(table, ids)` / `deleteWorkout(id)` : la ligne est supprimée localement ET une **tombstone** (table `tombstones`, clé `table:id`) est enregistrée. Choix assumé à la place d'un `syncStatus='deleted'` sur la ligne : les lectures n'ont jamais à filtrer les lignes supprimées. Ne JAMAIS appeler `db.x.delete()` directement.
+- **Cycle** (`runSync`) : PULL puis PUSH. Pull = `synced_at >= curseur` (horodatage serveur, curseur par utilisateur et table dans localStorage `cali.sync.cursor.<uid>.<table>`), pages de 1000. Conflit = dernier écrit gagne sur `updatedAt` client : le cloud plus récent écrase un local `synced` ; un local `pending` plus récent (ou une tombstone plus récente) est conservé. Push = upsert `onConflict user_id,id` par lots de 200 (une ligne n'est marquée `synced` que si elle n'a pas changé pendant l'envoi), puis suppressions logiques (`deleted_at`) pour les tombstones.
+- **Suppressions cloud** = logiques (`deleted_at` + `updated_at`), propagées aux autres appareils au pull.
+- **Exercices d'usine & calibration par défaut** : créés localement en `synced` avec `updatedAt/lastUpdated = 0` → jamais poussés tant que non modifiés, et toujours écrasés par la version cloud (évite qu'un nouvel appareil écrase des coefficients calibrés). Clé primaire cloud = `(user_id, id)` car les ids d'usine (`ex-full-planche`) sont communs à tous les comptes.
+- **Déclencheurs** : `online`, `visibilitychange` (visible), connexion, nouvelle écriture locale (liveQuery sur le nombre de `pending` + tombstones, debounce 2 s), minuteur 5 min, bouton « Synchroniser ». Erreur réseau → état `offline`, retry 30 s ; autre erreur → `error`, retry 60 s.
+- **Indicateur** : vert = synchronisé, bleu animé = synchronisation, orange = en attente de réseau / pause, gris = local seul (non connecté ou non configuré).
+- **Comptes** : changement de compte sur le même appareil → confirmation de fusion (`cali.sync.userId`). Déconnexion = données locales conservées. L'écran de connexion (e-mail + mot de passe, création de compte, lien magique) est dans Paramètres (clic sur la pastille ou engrenage Historique) et ne bloque jamais l'app.
+- **Dexie v2** : `updatedAt` sur workouts/workoutSets, `syncStatus` sur sraCalibration (index), table `tombstones`. Migration testée v1→v2 (exercices d'usine inchangés → synced/0, calibrés → restent pending).
+- **Import JSON** : les lignes importées sont marquées `pending` (poussées) ; « Tout remplacer » tombstone les lignes absentes du fichier.
+
+Mise en route Supabase (une fois) : créer un projet → SQL Editor : exécuter `supabase/schema.sql` → Authentication > URL Configuration : mettre l'URL de l'app (site URL + redirect, requis pour le lien magique) → copier URL + clé anon dans `.env.local`. Optionnel : désactiver « Confirm email » pour tester plus vite.
+
+**PWA** : manifest `display: standalone`, `theme_color/background_color #09090B`, `id/scope/start_url '/'`, icônes PNG 192/512/maskable + SVG ; `index.html` : `apple-touch-icon` PNG 180, métas `apple-mobile-web-app-*`. Service worker Workbox (generateSW, autoUpdate, skipWaiting, clientsClaim) : précache de tout le shell (16 entrées) + `navigateFallback: index.html` ; aucune ressource externe (polices système) ; les requêtes Supabase ne sont jamais mises en cache. `navigator.storage.persist()` demandé au démarrage. Le démarrage ne dépend d'aucune requête réseau (la sync est lancée après le rendu, sans attendre).
 
 ## 6. Modèles de données
-BDD Dexie `cali-tracker` (version 1). Ids = chaînes (UUID via `crypto.randomUUID()` ; exercices d'usine : `ex-<slug du nom>`). `syncStatus: 'pending' | 'synced'`.
+BDD Dexie `cali-tracker` (version 2). Ids = chaînes (UUID via `crypto.randomUUID()` ; exercices d'usine : `ex-<slug du nom>`). `syncStatus: 'pending' | 'synced'` ; `updatedAt` (ms) sur exercises/workouts/workoutSets (sraCalibration : `lastUpdated`) ; table `tombstones` (`key, table, rowId, deletedAt`).
 - `exercises` (`id, name, category, metricType, isCustom, syncStatus`) : `impactWeights {nervous, muscular, tendinous}` (0.1–1.0, valeurs actives, éditables pour TOUS les exercices) ; `defaultImpactWeights` (valeurs d'usine, absent si custom → sert au bouton « Réinitialiser ») ; `updatedAt`.
   Catégories : Push | Pull | Straight-Arm Push | Straight-Arm Pull | Core | Legs. metricType : reps | seconds | both.
 - `workouts` (`id, date, syncStatus`) : date (ms), name, durationSeconds, notes, `postWorkoutFeedback?` {nervousFeeling, muscularSoreness, tendonSensitivity}.
 - `workoutSets` (`id, workoutId, exerciseId, [workoutId+setOrder], completedAt, syncStatus`) : setOrder, reps|null, durationSeconds|null, addedWeightKg, rpe|null (1–10), isWarmup, completedAt.
 - `sraCalibration` (`id`) : une ligne `id='default'` : nervousTauHours 60, muscularTauHours 48, tendonTauHours 96, lastUpdated.
 Seed : `initDatabase()` insère les 35 exercices si la table est vide et la calibration par défaut si absente. Les bras tendus (Planche, Front Lever, Iron Cross, Maltese) ont nervous/tendinous ≥ 0.85.
-À prévoir pour la sync : `updatedAt` n'existe encore que sur `exercises` (à ajouter aux autres tables avec un `version(2)` Dexie) + soft-delete.
+Sync : voir « Synchronisation Supabase ».
 
 ## 7. Conventions de code
 - TypeScript strict, pas de `any`.
@@ -193,3 +218,8 @@ Seed : `initDatabase()` insère les 35 exercices si la table est vide et la cali
 - Liste des séances (date, durée, volume, badges PR avec type de record), modification complète et suppression d'une séance ; progression par exercice (record cumulé en mode Hold/Reps, Lest ou Score ; volume par séance ; tableau des records) avec plages 1 mois / 3 mois / 1 an / Tout ; export/import JSON dans la modale Paramètres (engrenage de l'Historique).
 - Vérifié : `tsc` + `vite build` OK ; logique PR / sessions / score testée par script Node. UI et import/export de fichier non testés dans un navigateur.
 - Points d'attention : ajout d'une série ou d'un exercice à une séance passée impossible (seulement édition/suppression) ; pas de pagination (toute la base est chargée en mémoire, OK pour des milliers de séries) ; tombstones de suppression à prévoir pour la sync.
+
+### 2026-12-01 — Prompt 5 : synchronisation Supabase + PWA installable
+- Créés : `supabase/schema.sql`, `.env.example`, `src/lib/supabase.ts`, `src/db/{syncManager,writes}.ts`, `src/hooks/useSync.ts`, `src/components/{SyncIndicator,AccountSection}.tsx`, `src/env.d.ts`, `scripts/generate-icons.mjs`, `public/icons/*.png`. Modifiés : `db/{database,types,seedExercises}.ts` (Dexie v2), `App.tsx` (en-tête + indicateur, Paramètres globaux), `main.tsx`, `SettingsModal`, `HistoryAndAnalytics` (prop `onOpenSettings`), `ExerciseModal`, `WorkoutEditModal`, `WorkoutTracker`, `utils/{backup,sraStore}.ts`, `vite.config.ts`, `index.html`. Dépendance : `@supabase/supabase-js`.
+- Vérifié : `tsc` + `vite build` OK ; moteur de sync testé contre un faux Supabase en mémoire (fake-indexeddb) : 10 scénarios (push, pull, conflits dans les deux sens, suppressions locales/distantes, coupure réseau, seeds non poussés, calibration) tous OK ; migration v1→v2 testée. Ces tests étaient des scripts jetables (non commités). NON testé contre un vrai projet Supabase ni sur un vrai iPhone/Android (installation PWA, bip, etc.).
+- Points d'attention : `schema.sql` à exécuter manuellement ; ajouter Vitest pour industrialiser les tests de sync/moteur (`__test.setup` permet d'injecter un faux client) ; pas de temps réel (sync à l'ouverture / retour au premier plan / écriture) ; le lien magique doit être ouvert dans le même navigateur/PWA que celui où il a été demandé.
