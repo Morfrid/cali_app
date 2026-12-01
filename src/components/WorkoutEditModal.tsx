@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Trash2, X } from 'lucide-react'
 import { db, type Exercise, type Workout, type WorkoutSet } from '../db/database'
 import { parseNum } from '../lib/draft'
+import { deleteRows, deleteWorkout, stamp } from '../db/writes'
 
 interface EditSet { id: string; exerciseId: string; setOrder: number; reps: string; seconds: string; weight: string; rpe: number | null; warmup: boolean }
 
@@ -47,29 +48,26 @@ export default function WorkoutEditModal({
     }
     const delta = date - workout.date // décale les séries pour garder la cohérence du moteur SRA
     const keep = new Map(rows.map((r) => [r.id, r]))
-    await db.transaction('rw', db.workouts, db.workoutSets, async () => {
+    await db.transaction('rw', db.workouts, db.workoutSets, db.tombstones, async () => {
       const removed = sets.filter((s) => !keep.has(s.id)).map((s) => s.id)
-      if (removed.length) await db.workoutSets.bulkDelete(removed)
+      await deleteRows('workoutSets', removed)
       await db.workoutSets.bulkPut(sets.filter((s) => keep.has(s.id)).map((s) => {
         const r = keep.get(s.id)!
         return {
           ...s,
           reps: parseNum(r.reps) || null, durationSeconds: parseNum(r.seconds) || null,
           addedWeightKg: parseNum(r.weight) ?? 0, rpe: r.rpe, isWarmup: r.warmup,
-          completedAt: s.completedAt + delta, syncStatus: 'pending' as const,
+          completedAt: s.completedAt + delta, syncStatus: 'pending' as const, updatedAt: Date.now(),
         }
       }))
-      await db.workouts.put({ ...workout, name: name.trim() || workout.name, date, notes: notes.trim(), postWorkoutFeedback: fb, syncStatus: 'pending' })
+      await db.workouts.put(stamp({ ...workout, name: name.trim() || workout.name, date, notes: notes.trim(), postWorkoutFeedback: fb }))
     })
     onClose()
   }
 
   async function remove() {
     if (!confirm(`Supprimer définitivement « ${workout.name} » et ses ${sets.length} séries ?`)) return
-    await db.transaction('rw', db.workouts, db.workoutSets, async () => {
-      await db.workoutSets.where('workoutId').equals(workout.id).delete()
-      await db.workouts.delete(workout.id)
-    })
+    await deleteWorkout(workout.id)
     onClose()
   }
 

@@ -151,14 +151,14 @@ function ActiveWorkout({ draft, setDraft }: { draft: WorkoutDraft; setDraft: (d:
         return {
           id: uid(), workoutId: draft.id, exerciseId: b.exerciseId, setOrder: ++order,
           reps: v.reps, durationSeconds: v.durationSeconds, addedWeightKg: v.addedWeightKg,
-          rpe: v.rpe, isWarmup: s.warmup, completedAt: s.completedAt ?? Date.now(), syncStatus: 'pending' as const,
+          rpe: v.rpe, isWarmup: s.warmup, completedAt: s.completedAt ?? Date.now(), syncStatus: 'pending' as const, updatedAt: Date.now(),
         }
       }),
     )
     await db.transaction('rw', db.workouts, db.workoutSets, async () => {
       await db.workouts.add({
         id: draft.id, date: draft.startedAt, name: draft.name.trim() || defaultWorkoutName(),
-        durationSeconds: elapsed, notes, postWorkoutFeedback: feedback, syncStatus: 'pending',
+        durationSeconds: elapsed, notes, postWorkoutFeedback: feedback, syncStatus: 'pending', updatedAt: Date.now(),
       })
       await db.workoutSets.bulkAdd(sets)
     })

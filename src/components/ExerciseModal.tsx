@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { RotateCcw, Trash2, X } from 'lucide-react'
 import clsx from 'clsx'
 import { CATEGORIES, db, type Exercise, type ExerciseCategory, type ImpactWeights, type MetricType } from '../db/database'
+import { deleteRows } from '../db/writes'
 import { METRIC_LABELS, SYSTEMS, sameWeights } from './exerciseUtils'
 
 const FALLBACK: ImpactWeights = { nervous: 0.5, muscular: 0.5, tendinous: 0.5 }
@@ -41,7 +42,7 @@ export default function ExerciseModal({ exercise, onClose }: { exercise: Exercis
     if (!exercise || !confirm(`Supprimer « ${exercise.name} » ?`)) return
     const used = await db.workoutSets.where('exerciseId').equals(exercise.id).count()
     if (used > 0 && !confirm(`Cet exercice est utilisé dans ${used} série(s) de l'historique. Supprimer quand même ?`)) return
-    await db.exercises.delete(exercise.id)
+    await deleteRows('exercises', [exercise.id])
     onClose()
   }
 

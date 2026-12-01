@@ -41,6 +41,7 @@ export async function resetCalibration(): Promise<void> {
     muscularTauHours: DEFAULT_TAUS.muscular,
     tendonTauHours: DEFAULT_TAUS.tendinous,
     lastUpdated: Date.now(),
+    syncStatus: 'pending',
   })
 }
 
@@ -66,6 +67,7 @@ export async function calibrateAfterWorkout(workoutId: string): Promise<Taus | n
       muscularTauHours: next.muscular,
       tendonTauHours: next.tendinous,
       lastUpdated: Date.now(),
+      syncStatus: 'pending',
     })
   }
   return next

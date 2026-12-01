@@ -59,7 +59,9 @@ export function buildSeedExercises(): Exercise[] {
     impactWeights: { nervous, muscular, tendinous },
     defaultImpactWeights: { nervous, muscular, tendinous },
     isCustom: false,
-    syncStatus: 'pending',
+    // Les exercices d'usine existent sur chaque appareil : 'synced' + updatedAt 0 pour ne jamais écraser
+    // une version calibrée du cloud. Ils ne sont poussés qu'une fois modifiés par l'utilisateur.
+    syncStatus: 'synced',
     updatedAt: 0,
   }))
 }

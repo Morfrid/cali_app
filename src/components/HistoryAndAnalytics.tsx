@@ -5,7 +5,6 @@ import { db, type WorkoutSet } from '../db/database'
 import { useLiveQuery } from '../hooks/useLiveQuery'
 import { summarizeWorkouts, type WorkoutSummary } from '../utils/analytics'
 import ExerciseProgress from './ExerciseProgress'
-import SettingsModal from './SettingsModal'
 import WorkoutEditModal from './WorkoutEditModal'
 
 type Tab = 'sessions' | 'progress'
@@ -15,14 +14,13 @@ const fmtDuration = (s: number) => {
   return h ? `${h} h ${String(m).padStart(2, '0')}` : `${m} min`
 }
 
-export default function HistoryAndAnalytics() {
+export default function HistoryAndAnalytics({ onOpenSettings }: { onOpenSettings: () => void }) {
   const data = useLiveQuery(async () => {
     const [workouts, sets, exercises] = await Promise.all([db.workouts.toArray(), db.workoutSets.toArray(), db.exercises.orderBy('name').toArray()])
     return { workouts, sets, exercises }
   }, [])
   const [tab, setTab] = useState<Tab>('sessions')
   const [editing, setEditing] = useState<string | null>(null)
-  const [settings, setSettings] = useState(false)
 
   const summaries = useMemo(() => (data ? summarizeWorkouts(data.workouts, data.sets, data.exercises) : []), [data])
   const setsByWorkout = useMemo(() => {
@@ -38,7 +36,7 @@ export default function HistoryAndAnalytics() {
     <div>
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Historique</h1>
-        <button onClick={() => setSettings(true)} aria-label="Paramètres et sauvegarde" className="rounded-xl border border-line p-2.5 text-muted hover:text-ink"><Settings size={18} /></button>
+        <button onClick={onOpenSettings} aria-label="Paramètres et sauvegarde" className="rounded-xl border border-line p-2.5 text-muted hover:text-ink"><Settings size={18} /></button>
       </div>
 
       <div className="mt-4 grid grid-cols-2 rounded-xl bg-card p-1">
@@ -71,7 +69,6 @@ export default function HistoryAndAnalytics() {
           onClose={() => setEditing(null)}
         />
       )}
-      {settings && <SettingsModal onClose={() => setSettings(false)} />}
     </div>
   )
 }

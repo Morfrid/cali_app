@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { Download, Upload, X } from 'lucide-react'
+import AccountSection from './AccountSection'
 import { downloadBackup, parseBackup, restoreBackup, type BackupFile } from '../utils/backup'
 
 export default function SettingsModal({ onClose }: { onClose: () => void }) {
@@ -43,10 +44,13 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
         className="max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl border border-line bg-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:max-w-md md:rounded-3xl"
       >
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold">Paramètres · Sauvegarde</h2>
+          <h2 className="text-lg font-bold">Paramètres</h2>
           <button onClick={onClose} aria-label="Fermer" className="rounded-full p-1.5 text-muted hover:text-ink"><X size={20} /></button>
         </div>
-        <p className="mt-2 text-xs text-muted">
+        <AccountSection />
+
+        <h3 className="mt-5 text-sm font-semibold">Sauvegarde manuelle</h3>
+        <p className="mt-1 text-xs text-muted">
           Toutes tes données vivent dans ce navigateur. Exporte-les régulièrement : c'est ta sauvegarde de secours
           (changement de téléphone, données du navigateur effacées…).
         </p>

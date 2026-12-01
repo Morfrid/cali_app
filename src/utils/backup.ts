@@ -1,5 +1,6 @@
 import { db } from '../db/database'
-import type { Exercise, SraCalibration, Workout, WorkoutSet } from '../db/types'
+import type { Exercise, SraCalibration, SyncTable, Workout, WorkoutSet } from '../db/types'
+import { deleteRows, stamp, tombstoneKey } from '../db/writes'
 
 export const BACKUP_APP = 'cali-tracker'
 export const BACKUP_VERSION = 1
@@ -61,29 +62,55 @@ export function parseBackup(text: string): BackupFile {
   }
   const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
 
+  const exercises = table<Exercise>('exercises', (r) =>
+    typeof r.name === 'string' && CATS.includes(r.category as string) && METRICS.includes(r.metricType as string) &&
+    isObj(r.impactWeights) && num(r.impactWeights.nervous) && num(r.impactWeights.muscular) && num(r.impactWeights.tendinous))
+  const workouts = table<Workout>('workouts', (r) => num(r.date) && typeof r.name === 'string')
+  const workoutSets = table<WorkoutSet>('workoutSets', (r) =>
+    typeof r.workoutId === 'string' && typeof r.exerciseId === 'string' && num(r.setOrder) && num(r.completedAt))
+  const sraCalibration = table<SraCalibration>('sraCalibration', (r) =>
+    num(r.nervousTauHours) && num(r.muscularTauHours) && num(r.tendonTauHours))
+
+  // Les sauvegardes d'avant la synchro n'ont pas de updatedAt / syncStatus : on les complète.
   return {
     app: BACKUP_APP, version: raw.version, exportedAt: String(raw.exportedAt ?? ''),
     tables: {
-      exercises: table<Exercise>('exercises', (r) =>
-        typeof r.name === 'string' && CATS.includes(r.category as string) && METRICS.includes(r.metricType as string) &&
-        isObj(r.impactWeights) && num(r.impactWeights.nervous) && num(r.impactWeights.muscular) && num(r.impactWeights.tendinous)),
-      workouts: table<Workout>('workouts', (r) => num(r.date) && typeof r.name === 'string'),
-      workoutSets: table<WorkoutSet>('workoutSets', (r) =>
-        typeof r.workoutId === 'string' && typeof r.exerciseId === 'string' && num(r.setOrder) && num(r.completedAt)),
-      sraCalibration: table<SraCalibration>('sraCalibration', (r) =>
-        num(r.nervousTauHours) && num(r.muscularTauHours) && num(r.tendonTauHours)),
+      exercises: exercises.map((e) => ({ ...e, updatedAt: num(e.updatedAt) ? e.updatedAt : 0 })),
+      workouts: workouts.map((w) => ({ ...w, updatedAt: num(w.updatedAt) ? w.updatedAt : w.date })),
+      workoutSets: workoutSets.map((x) => ({ ...x, updatedAt: num(x.updatedAt) ? x.updatedAt : x.completedAt })),
+      sraCalibration: sraCalibration.map((c) => ({ ...c, lastUpdated: num(c.lastUpdated) ? c.lastUpdated : 0 })),
     },
   }
 }
 
-/** « merge » : les lignes importées écrasent celles de même id, le reste est conservé. « replace » : tout est remplacé. */
+/**
+ * « merge » : les lignes importées écrasent celles de même id, le reste est conservé.
+ * « replace » : tout est remplacé ; les lignes absentes du fichier sont supprimées localement ET dans le cloud (tombstones).
+ * Toutes les lignes importées sont marquées 'pending' (updatedAt = maintenant) pour être poussées au prochain sync.
+ */
 export async function restoreBackup(b: BackupFile, mode: 'merge' | 'replace'): Promise<void> {
-  const { exercises, workouts, workoutSets, sraCalibration } = b.tables
-  await db.transaction('rw', db.exercises, db.workouts, db.workoutSets, db.sraCalibration, async () => {
-    if (mode === 'replace') await Promise.all([db.exercises.clear(), db.workouts.clear(), db.workoutSets.clear(), db.sraCalibration.clear()])
-    await db.exercises.bulkPut(exercises)
-    await db.workouts.bulkPut(workouts)
-    await db.workoutSets.bulkPut(workoutSets)
-    await db.sraCalibration.bulkPut(sraCalibration)
+  const now = Date.now()
+  const ex = b.tables.exercises.map((r) => stamp(r, now))
+  const wk = b.tables.workouts.map((r) => stamp(r, now))
+  const st = b.tables.workoutSets.map((r) => stamp(r, now))
+  const sc = b.tables.sraCalibration.map((r) => ({ ...r, lastUpdated: now, syncStatus: 'pending' as const }))
+  const incoming: Record<SyncTable, string[]> = {
+    exercises: ex.map((r) => r.id), workouts: wk.map((r) => r.id), workoutSets: st.map((r) => r.id), sraCalibration: sc.map((r) => r.id),
+  }
+
+  await db.transaction('rw', db.exercises, db.workouts, db.workoutSets, db.sraCalibration, db.tombstones, async () => {
+    if (mode === 'replace') {
+      for (const table of Object.keys(incoming) as SyncTable[]) {
+        const keep = new Set(incoming[table])
+        const existing = (await db[table].toCollection().primaryKeys()) as string[]
+        await deleteRows(table, existing.filter((id) => !keep.has(id)))
+      }
+    }
+    await db.exercises.bulkPut(ex)
+    await db.workouts.bulkPut(wk)
+    await db.workoutSets.bulkPut(st)
+    await db.sraCalibration.bulkPut(sc)
+    // une ligne réimportée ne doit plus être considérée comme supprimée
+    await db.tombstones.bulkDelete((Object.keys(incoming) as SyncTable[]).flatMap((t) => incoming[t].map((id) => tombstoneKey(t, id))))
   })
 }

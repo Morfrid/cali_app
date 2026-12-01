@@ -43,6 +43,8 @@ export interface Workout {
   notes: string
   postWorkoutFeedback?: PostWorkoutFeedback
   syncStatus: SyncStatus
+  /** Timestamp ms de la dernière modification locale (résolution de conflits : dernier écrit gagne). */
+  updatedAt: number
 }
 
 export interface WorkoutSet {
@@ -57,6 +59,7 @@ export interface WorkoutSet {
   isWarmup: boolean
   completedAt: number
   syncStatus: SyncStatus
+  updatedAt: number
 }
 
 export interface SraCalibration {
@@ -64,5 +67,18 @@ export interface SraCalibration {
   nervousTauHours: number
   muscularTauHours: number
   tendonTauHours: number
+  /** Timestamp de dernière modification (sert aussi de updatedAt pour la sync ; 0 = valeurs par défaut jamais modifiées). */
   lastUpdated: number
+  syncStatus: SyncStatus
+}
+
+export type SyncTable = 'exercises' | 'workouts' | 'workoutSets' | 'sraCalibration'
+
+/** Suppression locale à propager au cloud (la ligne elle-même est supprimée de sa table). */
+export interface Tombstone {
+  /** `${table}:${rowId}` */
+  key: string
+  table: SyncTable
+  rowId: string
+  deletedAt: number
 }
