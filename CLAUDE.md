@@ -85,6 +85,26 @@ src/components/ImpactBars.tsx, exerciseUtils.ts   barres d'impact, libellés, SY
 Onglets Séance / Historique / SRA : `Placeholder` pour l'instant.
 Tailwind : utiliser les tokens du thème (`bg-card`, `text-muted`, `border-line`, `text-accent-soft`, …) plutôt que des hex.
 
+**Séance (Prompt 2)** :
+```
+src/lib/draft.ts           brouillon de séance (WorkoutDraft/DraftExercise/DraftSet, champs en string), persistance localStorage
+                           (clés cali.workoutDraft.v1, cali.restSettings.v1), toValues(), parseNum()
+src/lib/workoutStats.ts    loadExerciseStats() (dernière séance + PR), beatsPr/addToPr, setVolume, fmtSet/fmtPrev
+src/lib/feedback.ts        bip WebAudio (unlockAudio dans un geste user), vibration, Wake Lock écran
+src/components/WorkoutTracker.tsx  écran de démarrage (vide / depuis séance précédente) + séance active (chrono, réglage repos)
+src/components/ExerciseBlock.tsx   badges « Dernière fois » / « All-Time PR », tableau de séries adaptatif, badge NEW PR
+src/components/ExercisePicker.tsx  sélecteur (recherche + catégories) ; Chips.tsx partagé avec ExerciseLibrary
+src/components/RestTimer.tsx       compte à rebours (timestamp de fin), ±15 s, passer, bip+vibration à 0
+src/components/FinishModal.tsx     calibration post-séance : 3 sliders 1–10 + notes
+```
+Règles métier :
+- La séance en cours vit dans le brouillon localStorage (survit au rechargement) ; Dexie n'est écrit qu'au « Terminer » (transaction workouts + workoutSets). Seules les séries validées sont sauvegardées ; `setOrder` = ordre global dans la séance (1..n).
+- Volume d'une série = (reps ou secondes) × lest si lest > 0, sinon (reps ou secondes). PR = max secondes, max reps, max lest, max volume (séries de travail uniquement, échauffements exclus).
+- « NEW PR » : une série validée dépasse l'un des 4 records (historique + séries validées plus haut dans la séance) ; jamais affiché si l'exercice n'a aucun historique.
+- Valider une série avec champs vides les pré-remplit (série précédente, sinon même rang de la dernière séance). Toucher le numéro de série bascule en échauffement (« W »).
+- Repos : 30–300 s (pas 15 s), auto après validation (réglable, mémorisé) ; alerte sonore/vibration à 0. iOS ne bipe pas écran verrouillé : le Wake Lock garde l'écran allumé pendant la séance.
+- Feedback post-séance → `workouts.postWorkoutFeedback` (nervousFeeling 1=épuisé…10=frais ; muscularSoreness 1=aucune…10=extrême ; tendonSensitivity 1=zéro…10=très sensible). Le calibrage de `sraCalibration` à partir de ces notes n'est PAS encore implémenté (moteur SRA à venir).
+
 ## 6. Modèles de données
 BDD Dexie `cali-tracker` (version 1). Ids = chaînes (UUID via `crypto.randomUUID()` ; exercices d'usine : `ex-<slug du nom>`). `syncStatus: 'pending' | 'synced'`.
 - `exercises` (`id, name, category, metricType, isCustom, syncStatus`) : `impactWeights {nervous, muscular, tendinous}` (0.1–1.0, valeurs actives, éditables pour TOUS les exercices) ; `defaultImpactWeights` (valeurs d'usine, absent si custom → sert au bouton « Réinitialiser ») ; `updatedAt`.
@@ -123,3 +143,9 @@ Seed : `initDatabase()` insère les 35 exercices si la table est vide et la cali
 - Navigation 4 onglets (bas sur mobile, latérale sur desktop).
 - Vérifié : `tsc --noEmit` OK, `vite build` OK (sw.js + manifest générés). Non testé visuellement dans un navigateur.
 - Points d'attention : icônes PNG PWA à ajouter ; `updatedAt` sur les autres tables avant la sync ; npm cache vidé pour libérer de l'espace disque.
+
+### 2026-12-01 — Prompt 2 : onglet Séance
+- Créés : `src/lib/{draft,workoutStats,feedback}.ts`, `src/components/{WorkoutTracker,ExerciseBlock,ExercisePicker,RestTimer,FinishModal,Chips}.tsx`. Modifiés : `App.tsx` (onglet Séance par défaut), `ExerciseLibrary.tsx` (utilise `Chips` partagé), `index.css` (animation `pr-pop`).
+- Fonctionnel : démarrage vide ou depuis un modèle (10 dernières séances), chrono global, repos configurable + auto, sélecteur d'exercice, badges Dernière fois / PR, tableau adaptatif (reps / sec / lest / RPE 6–10 par 0.5), NEW PR, calibration post-séance enregistrée dans Dexie.
+- Vérifié : `tsc --noEmit` et `vite build` OK. NON testé manuellement dans un navigateur (saisie, son, vibration à valider sur téléphone).
+- Points d'attention : l'écran Historique n'existe pas encore (séances sauvegardées mais non consultables) ; pas de suppression/édition d'une séance passée ; pas de schéma de série « drop/superset ».
