@@ -82,7 +82,7 @@ src/components/ExerciseLibrary.tsx  onglet Exercices : recherche, filtres catég
 src/components/ExerciseModal.tsx    création / édition (sliders 0.1–1.0), reset, suppression (custom)
 src/components/ImpactBars.tsx, exerciseUtils.ts   barres d'impact, libellés, SYSTEMS (couleurs par axe)
 ```
-Onglets : Séance et SRA & Récup implémentés ; Historique = `Placeholder`.
+Onglets : Séance, SRA & Récup et Historique implémentés ; Historique implémenté (`Placeholder.tsx` supprimé).
 Tailwind : utiliser les tokens du thème (`bg-card`, `text-muted`, `border-line`, `text-accent-soft`, …) plutôt que des hex.
 
 **Séance (Prompt 2)** :
@@ -119,6 +119,23 @@ Modèle (par système k) : `Readiness_k(t) = 100 + 25 · Σ_i (S_i,k / REF_k) ·
 - L'historique utilise les poids d'impact ACTUELS des exercices (modifier un curseur recalcule tout le passé). Impulsion horodatée à `workoutSets.completedAt`.
 - Auto-calibration (`calibrateTaus`) : après chaque séance enregistrée, ressenti → readiness vécue (60 + 45·q ; nerveux q=(f−1)/9, musculaire/tendon q=1−(s−1)/9) ; écart = prédit − vécu ; |écart| < 5 ignoré ; `τ ← τ·(1 + 0.15·clamp(écart/40, −1, 1))`, borné (nerveux 24–120, musculaire 24–96, tendon 48–192). Exemple : prédit 95 %, tendon 7/10 → vécu 75 % → τ_tendon +7,5 %. Limite : la prédiction inclut la séance qui vient d'être faite (heuristique, pas une régression).
 - `calibrateAfterWorkout` est appelé dans `WorkoutTracker.save()` après la transaction (erreurs loguées, séance jamais perdue).
+
+**Historique & Analytique (Prompt 4)** :
+```
+src/utils/analytics.ts     PUR : summarizeWorkouts (résumé + PR par séance), exerciseSessions, exerciseRecords, difficultyScore, filterRange
+src/utils/backup.ts        export/import JSON : buildBackup, downloadBackup, parseBackup (validation stricte), restoreBackup(merge|replace, transaction)
+src/components/HistoryAndAnalytics.tsx  onglet Historique : sous-onglets « Séances » / « Progression par exercice », bouton paramètres
+src/components/WorkoutEditModal.tsx     édition d'une séance passée (nom, date, notes, ressenti, séries) + suppression
+src/components/ExerciseProgress.tsx     graphiques (record cumulé, volume/séance) + tableau des records, plages 1 mois / 3 mois / 1 an / Tout
+src/components/SettingsModal.tsx        export / import JSON (fusionner ou tout remplacer)
+```
+Règles :
+- « PR battu » d'une séance : série de travail dépassant l'un des 4 records (durée, reps, lest, volume) de l'historique antérieur (même ordre chronologique que le badge NEW PR en séance) ; la 1re réalisation d'un exercice n'est pas un PR.
+- Volume d'une séance (liste) = nb de séries + total reps + total secondes (unités non mélangées). Volume par exercice (graphique) = Σ setVolume.
+- Score de difficulté (« meilleure série estimée ») = capacité équivalente RPE 10 : reps + (10−RPE) ; isométrie : secondes × (1 + 0,1 × (10−RPE)) ; × (1 + lest/70) ; RPE absent = 10.
+- Modifier la date d'une séance décale aussi `completedAt` de ses séries (cohérence du moteur SRA). Modifier/supprimer une séance n'est PAS recalibré dans les τ (calibration uniquement à l'enregistrement initial).
+- Sauvegarde : `{ app:'cali-tracker', version:1, exportedAt, tables:{exercises, workouts, workoutSets, sraCalibration} }`. L'import valide tout avant d'écrire et s'exécute dans une transaction (échec = rien de modifié). Le brouillon de séance en cours (localStorage) n'est pas exporté.
+- Suppressions : définitives et locales (pas de tombstone) — à traiter avant la sync Supabase.
 
 ## 6. Modèles de données
 BDD Dexie `cali-tracker` (version 1). Ids = chaînes (UUID via `crypto.randomUUID()` ; exercices d'usine : `ex-<slug du nom>`). `syncStatus: 'pending' | 'synced'`.
@@ -170,3 +187,9 @@ Seed : `initDatabase()` insère les 35 exercices si la table est vide et la cali
 - Dashboard : 3 jauges (% , statut, temps avant 100 % / pic), graphique Recharts 14 jours (ligne « Maintenant », zone verte 100–110 %, seuil 85 %, bascule par système, tooltip), recommandation textuelle, carte des τ avec réinitialisation.
 - Vérifié : `tsc` + `vite build` OK ; moteur testé par script Node (une séance planche 5×8 s RPE 9 : creux ≈ 87–95 %, retour ≈ 12–50 h, pic ≈ 3–8 j, calibration +7,5 % sur l'exemple). UI non testée visuellement.
 - Points d'attention : les constantes REF_STRESS / DIP sont des estimations à ajuster à l'usage ; le pic tendineux (~8 j) peut sortir de la fenêtre de 7 j projetés ; pas de test unitaire automatisé (aucun framework de test installé) — à ajouter (Vitest) pour le moteur.
+
+### 2026-12-01 — Prompt 4 : Historique, progression par exercice, sauvegarde JSON
+- Créés : `src/utils/{analytics,backup}.ts`, `src/components/{HistoryAndAnalytics,WorkoutEditModal,ExerciseProgress,SettingsModal}.tsx`. Modifiés : `App.tsx`, `ExercisePicker.tsx` (prop `title`). Supprimé : `Placeholder.tsx`.
+- Liste des séances (date, durée, volume, badges PR avec type de record), modification complète et suppression d'une séance ; progression par exercice (record cumulé en mode Hold/Reps, Lest ou Score ; volume par séance ; tableau des records) avec plages 1 mois / 3 mois / 1 an / Tout ; export/import JSON dans la modale Paramètres (engrenage de l'Historique).
+- Vérifié : `tsc` + `vite build` OK ; logique PR / sessions / score testée par script Node. UI et import/export de fichier non testés dans un navigateur.
+- Points d'attention : ajout d'une série ou d'un exercice à une séance passée impossible (seulement édition/suppression) ; pas de pagination (toute la base est chargée en mémoire, OK pour des milliers de séries) ; tombstones de suppression à prévoir pour la sync.
