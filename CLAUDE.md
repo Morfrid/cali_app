@@ -82,7 +82,7 @@ src/components/ExerciseLibrary.tsx  onglet Exercices : recherche, filtres catég
 src/components/ExerciseModal.tsx    création / édition (sliders 0.1–1.0), reset, suppression (custom)
 src/components/ImpactBars.tsx, exerciseUtils.ts   barres d'impact, libellés, SYSTEMS (couleurs par axe)
 ```
-Onglets Séance / Historique / SRA : `Placeholder` pour l'instant.
+Onglets : Séance et SRA & Récup implémentés ; Historique = `Placeholder`.
 Tailwind : utiliser les tokens du thème (`bg-card`, `text-muted`, `border-line`, `text-accent-soft`, …) plutôt que des hex.
 
 **Séance (Prompt 2)** :
@@ -103,7 +103,22 @@ Règles métier :
 - « NEW PR » : une série validée dépasse l'un des 4 records (historique + séries validées plus haut dans la séance) ; jamais affiché si l'exercice n'a aucun historique.
 - Valider une série avec champs vides les pré-remplit (série précédente, sinon même rang de la dernière séance). Toucher le numéro de série bascule en échauffement (« W »).
 - Repos : 30–300 s (pas 15 s), auto après validation (réglable, mémorisé) ; alerte sonore/vibration à 0. iOS ne bipe pas écran verrouillé : le Wake Lock garde l'écran allumé pendant la séance.
-- Feedback post-séance → `workouts.postWorkoutFeedback` (nervousFeeling 1=épuisé…10=frais ; muscularSoreness 1=aucune…10=extrême ; tendonSensitivity 1=zéro…10=très sensible). Le calibrage de `sraCalibration` à partir de ces notes n'est PAS encore implémenté (moteur SRA à venir).
+- Feedback post-séance → `workouts.postWorkoutFeedback` (nervousFeeling 1=épuisé…10=frais ; muscularSoreness 1=aucune…10=extrême ; tendonSensitivity 1=zéro…10=très sensible). Ces notes alimentent l'auto-calibration des τ (voir Moteur SRA).
+
+**Moteur SRA (Prompt 3)** :
+```
+src/utils/sraEngine.ts       fonctions PURES (aucun import Dexie/React) : stress, readiness, simulate, analyse, calibration, recommandation
+src/utils/sraStore.ts        pont Dexie : loadImpulses() (60 j), loadTaus(), resetCalibration(), calibrateAfterWorkout(workoutId)
+src/components/SraDashboard.tsx   3 jauges, graphique Recharts (-7 j / +7 j), recommandation, carte des τ
+```
+Modèle (par système k) : `Readiness_k(t) = 100 + 25 · Σ_i (S_i,k / REF_k) · [ 2·e^(−Δ/(2τ_k)) − 3·e^(−Δ/τ_k) ]`, Δ en heures depuis la série i.
+- Stress d'une série (hors échauffement) : `rpeFactor = (rpe/10)^2.5` (RPE absent → 8) × `load` × poids d'impact de l'exercice. `load` = secondes (metricType seconds) ou reps (reps), × `(1 + lest/70)` ; « both » = reps + secondes. Lest négatif borné à ×0.1 min.
+- Fatigue (−3·e^(−Δ/τ)) décroît avec τ ; adaptation (+2·e^(−Δ/2τ)) plus lente → impact net initial = −25·S/REF, puis dépassement de 100 % (surcompensation). Au repos long, tout revient à 100 %. Clamp 30–125.
+- Constantes (`sraEngine.ts`) : REF_STRESS nerveux 55 / musculaire 70 / tendineux 45 (à affiner avec l'usage réel), DIP_PER_REF 25, ADAPT_GAIN 2, ADAPT_TAU_MULT 2.
+- Seuils : <85 fatigué · 85–95 partiel · 95–100 récupéré · 100–110 surcompensation (zone verte) · >110 très frais.
+- L'historique utilise les poids d'impact ACTUELS des exercices (modifier un curseur recalcule tout le passé). Impulsion horodatée à `workoutSets.completedAt`.
+- Auto-calibration (`calibrateTaus`) : après chaque séance enregistrée, ressenti → readiness vécue (60 + 45·q ; nerveux q=(f−1)/9, musculaire/tendon q=1−(s−1)/9) ; écart = prédit − vécu ; |écart| < 5 ignoré ; `τ ← τ·(1 + 0.15·clamp(écart/40, −1, 1))`, borné (nerveux 24–120, musculaire 24–96, tendon 48–192). Exemple : prédit 95 %, tendon 7/10 → vécu 75 % → τ_tendon +7,5 %. Limite : la prédiction inclut la séance qui vient d'être faite (heuristique, pas une régression).
+- `calibrateAfterWorkout` est appelé dans `WorkoutTracker.save()` après la transaction (erreurs loguées, séance jamais perdue).
 
 ## 6. Modèles de données
 BDD Dexie `cali-tracker` (version 1). Ids = chaînes (UUID via `crypto.randomUUID()` ; exercices d'usine : `ex-<slug du nom>`). `syncStatus: 'pending' | 'synced'`.
@@ -149,3 +164,9 @@ Seed : `initDatabase()` insère les 35 exercices si la table est vide et la cali
 - Fonctionnel : démarrage vide ou depuis un modèle (10 dernières séances), chrono global, repos configurable + auto, sélecteur d'exercice, badges Dernière fois / PR, tableau adaptatif (reps / sec / lest / RPE 6–10 par 0.5), NEW PR, calibration post-séance enregistrée dans Dexie.
 - Vérifié : `tsc --noEmit` et `vite build` OK. NON testé manuellement dans un navigateur (saisie, son, vibration à valider sur téléphone).
 - Points d'attention : l'écran Historique n'existe pas encore (séances sauvegardées mais non consultables) ; pas de suppression/édition d'une séance passée ; pas de schéma de série « drop/superset ».
+
+### 2026-12-01 — Prompt 3 : moteur SRA + dashboard
+- Créés : `src/utils/sraEngine.ts`, `src/utils/sraStore.ts`, `src/components/SraDashboard.tsx`. Modifiés : `WorkoutTracker.tsx` (appel `calibrateAfterWorkout` après sauvegarde), `App.tsx` (onglet SRA).
+- Dashboard : 3 jauges (% , statut, temps avant 100 % / pic), graphique Recharts 14 jours (ligne « Maintenant », zone verte 100–110 %, seuil 85 %, bascule par système, tooltip), recommandation textuelle, carte des τ avec réinitialisation.
+- Vérifié : `tsc` + `vite build` OK ; moteur testé par script Node (une séance planche 5×8 s RPE 9 : creux ≈ 87–95 %, retour ≈ 12–50 h, pic ≈ 3–8 j, calibration +7,5 % sur l'exemple). UI non testée visuellement.
+- Points d'attention : les constantes REF_STRESS / DIP sont des estimations à ajuster à l'usage ; le pic tendineux (~8 j) peut sortir de la fenêtre de 7 j projetés ; pas de test unitaire automatisé (aucun framework de test installé) — à ajouter (Vitest) pour le moteur.

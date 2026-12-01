@@ -8,6 +8,7 @@ import {
   type DraftExercise, type RestSettings, type WorkoutDraft,
 } from '../lib/draft'
 import { requestWakeLock, unlockAudio } from '../lib/feedback'
+import { calibrateAfterWorkout } from '../utils/sraStore'
 import ExerciseBlock from './ExerciseBlock'
 import ExercisePicker from './ExercisePicker'
 import FinishModal from './FinishModal'
@@ -161,6 +162,8 @@ function ActiveWorkout({ draft, setDraft }: { draft: WorkoutDraft; setDraft: (d:
       })
       await db.workoutSets.bulkAdd(sets)
     })
+    // Auto-calibration SRA ; une erreur ici ne doit pas faire perdre la séance déjà sauvegardée.
+    await calibrateAfterWorkout(draft.id).catch((e) => console.error('Calibration SRA échouée', e))
     discard()
   }
 
